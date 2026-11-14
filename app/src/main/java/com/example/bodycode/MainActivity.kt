@@ -9,12 +9,15 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -25,10 +28,17 @@ class MainActivity : Activity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: PermissionRequest? = null
 
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var isFullScreen = false
+
     companion object {
         private const val FILE_CHOOSER_REQUEST_CODE = 1001
         private const val AUDIO_PERMISSION_REQUEST_CODE = 1002
-        private const val FLASK_ORIGIN = "http://127.0.0.1:5000"
+
+        private const val FLASK_ORIGIN =
+            "http://188.40.198.227:5000"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,20 +64,62 @@ class MainActivity : Activity() {
         )
 
         web = WebView(this).apply {
+
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
+
+            settings.mediaPlaybackRequiresUserGesture = false
+
+            settings.allowFileAccess = true
+            settings.allowContentAccess = true
+
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
+
             setBackgroundColor(Color.WHITE)
         }
 
         web.webViewClient = object : WebViewClient() {
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+
+                val url = request?.url ?: return false
+
+                // لینک‌های داخل برنامه در WebView باز شوند.
+                // لینک‌های خارجی به مرورگر گوشی سپرده شوند.
+                if (url.host == "188.40.198.227") {
+                    return false
+                }
+
+                if (
+                    url.scheme == "http" ||
+                    url.scheme == "https"
+                ) {
+                    try {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, url)
+                        )
+                    } catch (e: Exception) {
+                        return false
+                    }
+                    return true
+                }
+
+                return false
+            }
 
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
                 error: android.webkit.WebResourceError?
             ) {
+
                 if (request?.isForMainFrame == true) {
+
                     view?.loadData(
                         """
                         <html>
@@ -93,7 +145,7 @@ class MainActivity : Activity() {
 
         web.webChromeClient = object : WebChromeClient() {
 
-            // انتخاب فایل
+            // انتخاب عکس، ویدیو و فایل
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -103,12 +155,16 @@ class MainActivity : Activity() {
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = filePathCallback
 
-                if (filePathCallback == null || fileChooserParams == null) {
+                if (
+                    filePathCallback == null ||
+                    fileChooserParams == null
+                ) {
                     fileChooserCallback = null
                     return false
                 }
 
                 return try {
+
                     val intent = fileChooserParams.createIntent()
 
                     startActivityForResult(
@@ -117,11 +173,15 @@ class MainActivity : Activity() {
                     )
 
                     true
+
                 } catch (e: ActivityNotFoundException) {
+
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = null
                     true
+
                 } catch (e: Exception) {
+
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = null
                     true
@@ -129,24 +189,24 @@ class MainActivity : Activity() {
             }
 
             // مدیریت درخواست میکروفون صفحه وب
-            override fun onPermissionRequest(request: PermissionRequest) {
+            override fun onPermissionRequest(
+                request: PermissionRequest
+            ) {
 
                 runOnUiThread {
 
-                    // فقط به صفحه اصلی Flask اجازه می‌دهیم
                     val origin = request.origin
 
                     val trustedOrigin =
                         origin.scheme == "http" &&
-                        origin.host == "127.0.0.1" &&
-                        (origin.port == 5000 || origin.port == -1)
+                        origin.host == "188.40.198.227" &&
+                        origin.port == 5000
 
                     if (!trustedOrigin) {
                         request.deny()
                         return@runOnUiThread
                     }
 
-                    // فقط درخواست ضبط صدا مجاز است
                     val audioResources = request.resources.filter {
                         it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
                     }
@@ -157,19 +217,24 @@ class MainActivity : Activity() {
                     }
 
                     if (
-                        checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                        == PackageManager.PERMISSION_GRANTED
+                        checkSelfPermission(
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
                     ) {
+
                         request.grant(
                             audioResources.toTypedArray()
                         )
+
                     } else {
-                        // نگه‌داشتن درخواست تا پاسخ کاربر
+
                         pendingWebPermission?.deny()
                         pendingWebPermission = request
 
                         requestPermissions(
-                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            arrayOf(
+                                Manifest.permission.RECORD_AUDIO
+                            ),
                             AUDIO_PERMISSION_REQUEST_CODE
                         )
                     }
@@ -179,9 +244,69 @@ class MainActivity : Activity() {
             override fun onPermissionRequestCanceled(
                 request: PermissionRequest
             ) {
+
                 if (pendingWebPermission === request) {
                     pendingWebPermission = null
                 }
+            }
+
+            // نمایش ویدیو در حالت تمام صفحه
+            override fun onShowCustomView(
+                view: View?,
+                callback: CustomViewCallback?
+            ) {
+
+                if (view == null || callback == null) {
+                    return
+                }
+
+                if (customView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+
+                customView = view
+                customViewCallback = callback
+                isFullScreen = true
+
+                web.visibility = View.GONE
+
+                window.decorView.systemUiVisibility =
+                    (
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    )
+
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                )
+
+                val decor = window.decorView as FrameLayout
+
+                decor.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+
+            // خروج از حالت تمام صفحه
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+
+            // عنوان صفحه
+            override fun onReceivedTitle(
+                view: WebView?,
+                title: String?
+            ) {
+                super.onReceivedTitle(view, title)
             }
         }
 
@@ -195,6 +320,36 @@ class MainActivity : Activity() {
         web.loadUrl(FLASK_ORIGIN)
     }
 
+    // خروج از حالت تمام صفحه
+    private fun hideCustomView() {
+
+        if (!isFullScreen) return
+
+        val decor = window.decorView as FrameLayout
+
+        customView?.let {
+            decor.removeView(it)
+        }
+
+        customView = null
+
+        val callback = customViewCallback
+        customViewCallback = null
+
+        isFullScreen = false
+
+        web.visibility = View.VISIBLE
+
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_VISIBLE
+
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+
+        callback?.onCustomViewHidden()
+    }
+
     // دریافت نتیجه انتخاب فایل
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(
@@ -202,19 +357,28 @@ class MainActivity : Activity() {
         resultCode: Int,
         data: Intent?
     ) {
-        super.onActivityResult(requestCode, resultCode, data)
+
+        super.onActivityResult(
+            requestCode,
+            resultCode,
+            data
+        )
 
         if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
+
             val callback = fileChooserCallback
             fileChooserCallback = null
 
             if (callback != null) {
+
                 val results =
                     if (resultCode == Activity.RESULT_OK) {
+
                         WebChromeClient.FileChooserParams.parseResult(
                             resultCode,
                             data
                         )
+
                     } else {
                         null
                     }
@@ -231,6 +395,7 @@ class MainActivity : Activity() {
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
+
         super.onRequestPermissionsResult(
             requestCode,
             permissions,
@@ -238,22 +403,30 @@ class MainActivity : Activity() {
         )
 
         if (requestCode == AUDIO_PERMISSION_REQUEST_CODE) {
+
             val request = pendingWebPermission
             pendingWebPermission = null
 
             if (request != null) {
+
                 val granted =
                     grantResults.isNotEmpty() &&
-                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    grantResults[0] ==
+                    PackageManager.PERMISSION_GRANTED
 
                 if (
                     granted &&
-                    checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED
+                    checkSelfPermission(
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
                 ) {
+
                     request.grant(
-                        arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                        arrayOf(
+                            PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                        )
                     )
+
                 } else {
                     request.deny()
                 }
@@ -263,19 +436,35 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (::web.isInitialized && web.canGoBack()) {
+
+        if (isFullScreen) {
+
+            hideCustomView()
+
+        } else if (
+            ::web.isInitialized &&
+            web.canGoBack()
+        ) {
+
             web.goBack()
+
         } else {
+
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
+
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
 
         pendingWebPermission?.deny()
         pendingWebPermission = null
+
+        if (isFullScreen) {
+            hideCustomView()
+        }
 
         if (::web.isInitialized) {
             web.destroy()
