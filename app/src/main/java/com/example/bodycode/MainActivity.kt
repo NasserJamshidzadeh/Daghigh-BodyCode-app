@@ -65,18 +65,28 @@ class MainActivity : Activity() {
 
         web = WebView(this).apply {
 
+            // تنظیمات اصلی
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
 
+            // فعال سازی کش داخلی WebView
+            settings.setCacheMode(
+                android.webkit.WebSettings.LOAD_DEFAULT
+            )
+
+            // تنظیمات رسانه
             settings.mediaPlaybackRequiresUserGesture = false
 
+            // دسترسی به فایل ها
             settings.allowFileAccess = true
             settings.allowContentAccess = true
 
+            // پنجره های جدید
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.setSupportMultipleWindows(true)
 
+            // نمایش
             setBackgroundColor(Color.WHITE)
         }
 
@@ -89,12 +99,12 @@ class MainActivity : Activity() {
 
                 val url = request?.url ?: return false
 
-                // لینک‌های داخل برنامه در WebView باز شوند.
-                // لینک‌های خارجی به مرورگر گوشی سپرده شوند.
+                // صفحات داخلی سرور در WebView باز شوند
                 if (url.host == "188.40.198.227") {
                     return false
                 }
 
+                // لینک های خارجی در مرورگر گوشی باز شوند
                 if (
                     url.scheme == "http" ||
                     url.scheme == "https"
@@ -188,7 +198,7 @@ class MainActivity : Activity() {
                 }
             }
 
-            // مدیریت درخواست میکروفون صفحه وب
+            // مدیریت درخواست میکروفون
             override fun onPermissionRequest(
                 request: PermissionRequest
             ) {
@@ -244,7 +254,6 @@ class MainActivity : Activity() {
             override fun onPermissionRequestCanceled(
                 request: PermissionRequest
             ) {
-
                 if (pendingWebPermission === request) {
                     pendingWebPermission = null
                 }
@@ -300,14 +309,6 @@ class MainActivity : Activity() {
             override fun onHideCustomView() {
                 hideCustomView()
             }
-
-            // عنوان صفحه
-            override fun onReceivedTitle(
-                view: WebView?,
-                title: String?
-            ) {
-                super.onReceivedTitle(view, title)
-            }
         }
 
         rootLayout.addView(
@@ -317,6 +318,7 @@ class MainActivity : Activity() {
 
         setContentView(rootLayout)
 
+        // بارگذاری صفحه اصلی
         web.loadUrl(FLASK_ORIGIN)
     }
 
