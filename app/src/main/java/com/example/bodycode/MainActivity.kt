@@ -52,7 +52,7 @@ class MainActivity : Activity() {
         private const val AUDIO_PERMISSION_REQUEST_CODE = 1002
 
         private const val FLASK_ORIGIN =
-            "http://188.40.198.227:5000"
+            "http://188.40.198.230:5000"
 
         // مدت اعتبار کش تصاویر: ۷ روز
         private const val IMAGE_CACHE_TTL_MS =
