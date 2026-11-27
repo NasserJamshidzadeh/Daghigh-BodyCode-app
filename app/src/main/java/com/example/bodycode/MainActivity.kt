@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +17,7 @@ import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -23,14 +26,17 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
-import java.io.ByteArrayInputStream
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+
+import java.io.BufferedInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
 
@@ -51,23 +57,23 @@ class MainActivity : Activity() {
         private const val FILE_CHOOSER_REQUEST_CODE = 1001
         private const val AUDIO_PERMISSION_REQUEST_CODE = 1002
 
+        private const val SERVER_HOST = "188.40.198.230"
+        private const val SERVER_PORT = 5000
+
         private const val FLASK_ORIGIN =
-            "http://188.40.198.230:5000"
+            "http://$SERVER_HOST:$SERVER_PORT"
 
         // مدت اعتبار کش تصاویر: ۷ روز
         private const val IMAGE_CACHE_TTL_MS =
             7L * 24L * 60L * 60L * 1000L
 
+        // حداکثر حجم کش: ۲۰۰ مگابایت
+        private const val IMAGE_CACHE_MAX_BYTES =
+            200L * 1024L * 1024L
+
         private val IMAGE_EXTENSIONS = setOf(
-            "jpg",
-            "jpeg",
-            "png",
-            "webp",
-            "gif",
-            "bmp",
-            "svg",
-            "avif",
-            "ico"
+            "jpg", "jpeg", "png", "webp", "gif",
+            "bmp", "svg", "avif", "ico"
         )
     }
 
@@ -79,6 +85,9 @@ class MainActivity : Activity() {
         if (!imageCacheDir.exists()) {
             imageCacheDir.mkdirs()
         }
+
+        // پاکسازی پس‌زمینه‌ای کش
+        cleanupCacheAsync()
 
         val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -94,10 +103,7 @@ class MainActivity : Activity() {
             setPadding(0, 30, 0, 30)
         }
 
-        rootLayout.addView(
-            header,
-            LinearLayout.LayoutParams(-1, -2)
-        )
+        rootLayout.addView(header, LinearLayout.LayoutParams(-1, -2))
 
         web = WebView(this).apply {
 
@@ -105,15 +111,12 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
 
-            // کش معمولی WebView غیرفعال است.
-            // کش تصاویر به صورت اختصاصی مدیریت می‌شود.
+            // کش معمولی WebView غیرفعال است؛ کش تصاویر دستی مدیریت می‌شود
             settings.cacheMode =
                 android.webkit.WebSettings.LOAD_NO_CACHE
 
-            // تنظیمات رسانه
             settings.mediaPlaybackRequiresUserGesture = false
 
-            // دسترسی به فایل‌ها
             settings.allowFileAccess = true
             settings.allowContentAccess = true
 
@@ -126,46 +129,27 @@ class MainActivity : Activity() {
 
         web.webViewClient = object : WebViewClient() {
 
-            // مدیریت اختصاصی درخواست تصاویر
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
 
-                if (request == null) {
-                    return null
-                }
+                if (request == null) return null
 
                 try {
-
-                    // فقط درخواست GET
-                    if (request.method != "GET") {
-                        return null
-                    }
-
-                    // صفحات اصلی و درخواست‌های غیرتصویری کش نمی‌شوند
-                    if (request.isForMainFrame) {
-                        return null
-                    }
+                    if (request.method != "GET") return null
+                    if (request.isForMainFrame) return null
 
                     val uri = request.url
-
-                    // فقط تصاویر سرور اصلی برنامه
-                    if (
-                        uri.scheme != "http" ||
-                        uri.host != "188.40.198.230"
-                    ) {
+                    if (uri.scheme != "http" || uri.host != SERVER_HOST) {
                         return null
                     }
 
-                    // تشخیص درخواست تصویر
-                    if (!isImageRequest(request)) {
-                        return null
-                    }
+                    if (!isImageRequest(request)) return null
 
                     return loadCachedImage(request)
 
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     return null
                 }
             }
@@ -180,22 +164,16 @@ class MainActivity : Activity() {
                 // صفحات داخلی سرور در WebView باز شوند
                 if (
                     url.scheme == "http" &&
-                    url.host == "188.40.198.230" &&
-                    url.port == 5000
+                    url.host == SERVER_HOST &&
+                    url.port == SERVER_PORT
                 ) {
                     return false
                 }
 
-                // لینک‌های خارجی در مرورگر گوشی باز شوند
-                if (
-                    url.scheme == "http" ||
-                    url.scheme == "https"
-                ) {
+                if (url.scheme == "http" || url.scheme == "https") {
                     try {
-                        startActivity(
-                            Intent(Intent.ACTION_VIEW, url)
-                        )
-                    } catch (e: Exception) {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: Exception) {
                         return false
                     }
                     return true
@@ -207,37 +185,32 @@ class MainActivity : Activity() {
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
-                error: android.webkit.WebResourceError?
+                error: WebResourceError?
             ) {
+                if (request?.isForMainFrame != true) return
 
-                if (request?.isForMainFrame == true) {
+                val errorMsg = error?.description?.toString() ?: "نامشخص"
+                val html = """
+                    <!DOCTYPE html>
+                    <html dir="rtl">
+                    <head><meta charset="UTF-8"></head>
+                    <body style="background:#07111E;color:white;text-align:center;
+                                 padding-top:50px;font-family:sans-serif;">
+                        <h2>خطا در اتصال به سرور</h2>
+                        <p>کد خطا: $errorMsg</p>
+                        <p>آدرس: $FLASK_ORIGIN</p>
+                    </body>
+                    </html>
+                """.trimIndent()
 
-                    view?.loadData(
-                        """
-                        <html>
-                        <body style="
-                            background:#07111E;
-                            color:white;
-                            text-align:center;
-                            padding-top:50px;
-                            font-family:sans-serif;
-                        ">
-                            <h2>خطا در اتصال به سرور</h2>
-                            <p>لطفاً مطمئن شوید سرور Flask در حال اجراست.</p>
-                            <p>آدرس: $FLASK_ORIGIN</p>
-                        </body>
-                        </html>
-                        """.trimIndent(),
-                        "text/html",
-                        "UTF-8"
-                    )
-                }
+                view?.loadDataWithBaseURL(
+                    FLASK_ORIGIN, html, "text/html", "UTF-8", null
+                )
             }
         }
 
         web.webChromeClient = object : WebChromeClient() {
 
-            // انتخاب عکس، ویدیو و فایل
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -247,52 +220,35 @@ class MainActivity : Activity() {
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = filePathCallback
 
-                if (
-                    filePathCallback == null ||
-                    fileChooserParams == null
-                ) {
+                if (filePathCallback == null || fileChooserParams == null) {
                     fileChooserCallback = null
                     return false
                 }
 
                 return try {
-
                     val intent = fileChooserParams.createIntent()
-
-                    startActivityForResult(
-                        intent,
-                        FILE_CHOOSER_REQUEST_CODE
-                    )
-
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST_CODE)
                     true
-
-                } catch (e: ActivityNotFoundException) {
-
+                } catch (_: ActivityNotFoundException) {
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = null
                     true
-
-                } catch (e: Exception) {
-
+                } catch (_: Exception) {
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = null
                     true
                 }
             }
 
-            // مدیریت درخواست میکروفون
-            override fun onPermissionRequest(
-                request: PermissionRequest
-            ) {
-
+            override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
 
                     val origin = request.origin
 
                     val trustedOrigin =
                         origin.scheme == "http" &&
-                        origin.host == "188.40.198.230" &&
-                        origin.port == 5000
+                        origin.host == SERVER_HOST &&
+                        origin.port == SERVER_PORT
 
                     if (!trustedOrigin) {
                         request.deny()
@@ -308,48 +264,67 @@ class MainActivity : Activity() {
                         return@runOnUiThread
                     }
 
-                    if (
-                        checkSelfPermission(
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                    ) {
-
-                        request.grant(
-                            audioResources.toTypedArray()
-                        )
-
+                    if (hasAudioPermission()) {
+                        request.grant(audioResources.toTypedArray())
                     } else {
-
                         pendingWebPermission?.deny()
                         pendingWebPermission = request
 
-                        requestPermissions(
-                            arrayOf(
-                                Manifest.permission.RECORD_AUDIO
-                            ),
-                            AUDIO_PERMISSION_REQUEST_CODE
-                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            requestPermissions(
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                AUDIO_PERMISSION_REQUEST_CODE
+                            )
+                        }
                     }
                 }
             }
 
-            override fun onPermissionRequestCanceled(
-                request: PermissionRequest
-            ) {
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
                 if (pendingWebPermission === request) {
                     pendingWebPermission = null
                 }
             }
 
-            // نمایش ویدیو در حالت تمام صفحه
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+
+                // باز کردن پنجره جدید در همان WebView
+                val tempWebView = WebView(this@MainActivity)
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        req: WebResourceRequest?
+                    ): Boolean {
+                        val u = req?.url ?: return false
+                        if (u.scheme == "http" && u.host == SERVER_HOST) {
+                            web.loadUrl(u.toString())
+                        } else {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, u))
+                            } catch (_: Exception) { }
+                        }
+                        tempWebView.destroy()
+                        return true
+                    }
+                }
+
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                transport?.webView = tempWebView
+                resultMsg?.sendToTarget()
+                return true
+            }
+
             override fun onShowCustomView(
                 view: View?,
                 callback: CustomViewCallback?
             ) {
 
-                if (view == null || callback == null) {
-                    return
-                }
+                if (view == null || callback == null) return
 
                 if (customView != null) {
                     callback.onCustomViewHidden()
@@ -362,22 +337,18 @@ class MainActivity : Activity() {
 
                 web.visibility = View.GONE
 
-                window.decorView.systemUiVisibility =
-                    (
-                        View.SYSTEM_UI_FLAG_FULLSCREEN or
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    )
-
-                window.addFlags(
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 )
 
-                val decor = window.decorView as FrameLayout
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+                val decor = window.decorView as FrameLayout
                 decor.addView(
                     view,
                     FrameLayout.LayoutParams(
@@ -387,42 +358,57 @@ class MainActivity : Activity() {
                 )
             }
 
-            // خروج از حالت تمام صفحه
             override fun onHideCustomView() {
                 hideCustomView()
             }
         }
 
-        rootLayout.addView(
-            web,
-            LinearLayout.LayoutParams(-1, 0, 1f)
-        )
+        rootLayout.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
 
         setContentView(rootLayout)
 
-        // بارگذاری صفحه اصلی
+        // مدیریت مدرن دکمه بازگشت
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        isFullScreen -> hideCustomView()
+                        ::web.isInitialized && web.canGoBack() -> web.goBack()
+                        else -> {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                        }
+                    }
+                }
+            }
+        )
+
         web.loadUrl(FLASK_ORIGIN)
     }
 
+    // بررسی مجوز میکروفون، سازگار با نسخه‌های قدیمی
+    private fun hasAudioPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     // تشخیص درخواست تصویر
-    private fun isImageRequest(
-        request: WebResourceRequest
-    ): Boolean {
+    private fun isImageRequest(request: WebResourceRequest): Boolean {
 
         val path = request.url.path ?: ""
-
         val extension = path
             .substringAfterLast(".", "")
             .toLowerCase(Locale.US)
 
-        if (extension in IMAGE_EXTENSIONS) {
-            return true
-        }
+        if (extension in IMAGE_EXTENSIONS) return true
 
         val accept = request.requestHeaders.entries
-            .firstOrNull {
-                it.key.equals("Accept", ignoreCase = true)
-            }
+            .firstOrNull { it.key.equals("Accept", ignoreCase = true) }
             ?.value ?: ""
 
         return accept.contains("image/", ignoreCase = true)
@@ -434,204 +420,130 @@ class MainActivity : Activity() {
         cookie: String,
         authorization: String
     ): String {
-
         val source = "$url|$cookie|$authorization"
-
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(source.toByteArray(Charsets.UTF_8))
-
-        return digest.joinToString("") {
-            "%02x".format(it)
-        }
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
-    // خواندن هدر درخواست بدون حساسیت به حروف بزرگ و کوچک
+    // خواندن هدر درخواست بدون حساسیت به حروف
     private fun getRequestHeader(
         request: WebResourceRequest,
         name: String
     ): String? {
-
         return request.requestHeaders.entries
-            .firstOrNull {
-                it.key.equals(name, ignoreCase = true)
-            }
+            .firstOrNull { it.key.equals(name, ignoreCase = true) }
             ?.value
     }
 
-    // خواندن تصویر از کش یا دریافت از سرور
+    // بارگذاری تصویر از کش یا سرور (بدون بافر کامل در RAM)
     private fun loadCachedImage(
         request: WebResourceRequest
     ): WebResourceResponse? {
 
         val url = request.url.toString()
 
-        val cookie = CookieManager
-            .getInstance()
-            .getCookie(url) ?: ""
+        val cookie = CookieManager.getInstance().getCookie(url) ?: ""
+        val authorization = getRequestHeader(request, "Authorization") ?: ""
 
-        val authorization =
-            getRequestHeader(request, "Authorization") ?: ""
+        val cacheKey = createImageCacheKey(url, cookie, authorization)
 
-        val cacheKey = createImageCacheKey(
-            url,
-            cookie,
-            authorization
-        )
+        val imageFile = File(imageCacheDir, "$cacheKey.img")
+        val metaFile = File(imageCacheDir, "$cacheKey.meta")
 
-        val imageFile = File(
-            imageCacheDir,
-            "$cacheKey.img"
-        )
-
-        val metaFile = File(
-            imageCacheDir,
-            "$cacheKey.meta"
-        )
-
-        // بررسی کش معتبر
+        // ۱) کش معتبر
         synchronized(imageCacheLock) {
+            if (imageFile.exists() && metaFile.exists()) {
 
-            if (
-                imageFile.exists() &&
-                metaFile.exists()
-            ) {
+                val age = System.currentTimeMillis() - imageFile.lastModified()
 
-                val age =
-                    System.currentTimeMillis() -
-                    imageFile.lastModified()
+                if (age in 0..IMAGE_CACHE_TTL_MS) {
 
-                if (
-                    age >= 0 &&
-                    age <= IMAGE_CACHE_TTL_MS
-                ) {
-
-                    val mimeType =
-                        metaFile.readText().trim()
+                    val mimeType = metaFile.readText().trim()
 
                     if (mimeType.startsWith("image/")) {
-
                         return WebResourceResponse(
                             mimeType,
                             null,
                             200,
                             "OK",
                             emptyMap(),
-                            imageFile.inputStream()
+                            BufferedInputStream(imageFile.inputStream())
                         )
                     }
                 }
             }
         }
 
-        // اگر کش وجود ندارد یا منقضی شده، دریافت از سرور
+        // ۲) دریافت از شبکه و ذخیره مستقیم روی دیسک
         var connection: HttpURLConnection? = null
+        val tempImage = File(imageCacheDir, "$cacheKey.tmp")
+        val tempMeta = File(imageCacheDir, "$cacheKey.meta.tmp")
 
         try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 20000
+                instanceFollowRedirects = true
 
-            connection =
-                URL(url).openConnection() as HttpURLConnection
+                listOf("User-Agent", "Accept", "Referer", "Authorization")
+                    .forEach { headerName ->
+                        getRequestHeader(request, headerName)
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { setRequestProperty(headerName, it) }
+                    }
 
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 12000
-            connection.readTimeout = 20000
-            connection.instanceFollowRedirects = true
-
-            // انتقال هدرهای ضروری درخواست
-            val allowedHeaders = listOf(
-                "User-Agent",
-                "Accept",
-                "Referer",
-                "Authorization"
-            )
-
-            for (headerName in allowedHeaders) {
-
-                val value = getRequestHeader(
-                    request,
-                    headerName
-                )
-
-                if (!value.isNullOrBlank()) {
-                    connection.setRequestProperty(
-                        headerName,
-                        value
-                    )
+                if (cookie.isNotBlank()) {
+                    setRequestProperty("Cookie", cookie)
                 }
-            }
 
-            // ارسال کوکی کاربر
-            if (cookie.isNotBlank()) {
-                connection.setRequestProperty(
-                    "Cookie",
-                    cookie
-                )
+                setRequestProperty("Accept-Encoding", "identity")
             }
-
-            // جلوگیری از فشرده‌سازی ناخواسته پاسخ
-            connection.setRequestProperty(
-                "Accept-Encoding",
-                "identity"
-            )
 
             connection.connect()
 
-            val responseCode = connection.responseCode
+            if (connection.responseCode !in 200..299) return null
 
-            if (responseCode !in 200..299) {
-                return null
-            }
+            val contentType = connection.contentType
+                ?.substringBefore(";")
+                ?.trim()
+                ?.toLowerCase(Locale.US)
+                ?: return null
 
-            val contentType =
-                connection.contentType
-                    ?.substringBefore(";")
-                    ?.trim()
-                    ?.toLowerCase(Locale.US)
-                    ?: return null
+            if (!contentType.startsWith("image/")) return null
 
-            // فقط پاسخ‌های تصویری ذخیره شوند
-            if (!contentType.startsWith("image/")) {
-                return null
-            }
-
-            val imageBytes =
-                connection.inputStream.use {
-                    it.readBytes()
+            // استریم مستقیم به فایل، بدون readBytes
+            connection.inputStream.use { input ->
+                tempImage.outputStream().use { output ->
+                    input.copyTo(output)
                 }
+            }
 
-            if (imageBytes.isEmpty()) {
+            if (tempImage.length() == 0L) {
+                tempImage.delete()
                 return null
             }
 
-            // ذخیره تصویر در کش اختصاصی
+            // ذخیره اتمیک در کش
             synchronized(imageCacheLock) {
 
-                val tempImage = File(
-                    imageCacheDir,
-                    "$cacheKey.tmp"
-                )
+                if (imageFile.exists()) imageFile.delete()
+                if (metaFile.exists()) metaFile.delete()
 
-                val tempMeta = File(
-                    imageCacheDir,
-                    "$cacheKey.meta.tmp"
-                )
+                if (!tempImage.renameTo(imageFile)) {
+                    tempImage.delete()
+                    return null
+                }
 
-                tempImage.writeBytes(imageBytes)
                 tempMeta.writeText(contentType)
 
-                if (imageFile.exists()) {
+                if (!tempMeta.renameTo(metaFile)) {
                     imageFile.delete()
+                    return null
                 }
 
-                if (metaFile.exists()) {
-                    metaFile.delete()
-                }
-
-                tempImage.renameTo(imageFile)
-                tempMeta.renameTo(metaFile)
-
-                imageFile.setLastModified(
-                    System.currentTimeMillis()
-                )
+                imageFile.setLastModified(System.currentTimeMillis())
             }
 
             return WebResourceResponse(
@@ -640,31 +552,53 @@ class MainActivity : Activity() {
                 200,
                 "OK",
                 emptyMap(),
-                ByteArrayInputStream(imageBytes)
+                BufferedInputStream(imageFile.inputStream())
             )
 
-        } catch (e: Exception) {
-
-            // در صورت خطا، WebView خودش از شبکه درخواست می‌کند
+        } catch (_: Exception) {
+            tempImage.delete()
+            tempMeta.delete()
             return null
-
         } finally {
-
             connection?.disconnect()
         }
     }
 
-    // خروج از حالت تمام صفحه
+    // پاکسازی پس‌زمینه‌ای کش
+    private fun cleanupCacheAsync() {
+        Thread {
+            try {
+                val now = System.currentTimeMillis()
+
+                imageCacheDir.listFiles()?.forEach { file ->
+                    if (now - file.lastModified() > IMAGE_CACHE_TTL_MS) {
+                        file.delete()
+                    }
+                }
+
+                // اگر مجموع حجم > سقف، قدیمی‌ترین‌ها حذف شوند
+                val files = imageCacheDir.listFiles()
+                    ?.sortedBy { it.lastModified() }
+                    ?: return@Thread
+
+                var total = files.sumOf { it.length() }
+
+                for (file in files) {
+                    if (total <= IMAGE_CACHE_MAX_BYTES) break
+                    total -= file.length()
+                    file.delete()
+                }
+            } catch (_: Exception) { }
+        }.start()
+    }
+
     private fun hideCustomView() {
 
         if (!isFullScreen) return
 
         val decor = window.decorView as FrameLayout
 
-        customView?.let {
-            decor.removeView(it)
-        }
-
+        customView?.let { decor.removeView(it) }
         customView = null
 
         val callback = customViewCallback
@@ -674,29 +608,19 @@ class MainActivity : Activity() {
 
         web.visibility = View.VISIBLE
 
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_VISIBLE
-
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        )
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         callback?.onCustomViewHidden()
     }
 
-    // دریافت نتیجه انتخاب فایل
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
         data: Intent?
     ) {
-
-        super.onActivityResult(
-            requestCode,
-            resultCode,
-            data
-        )
+        super.onActivityResult(requestCode, resultCode, data)
 
         if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
 
@@ -704,36 +628,26 @@ class MainActivity : Activity() {
             fileChooserCallback = null
 
             if (callback != null) {
-
                 val results =
                     if (resultCode == Activity.RESULT_OK) {
-
                         WebChromeClient.FileChooserParams.parseResult(
-                            resultCode,
-                            data
+                            resultCode, data
                         )
-
-                    } else {
-                        null
-                    }
+                    } else null
 
                 callback.onReceiveValue(results)
             }
         }
     }
 
-    // دریافت پاسخ مجوز میکروفون
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
-
         super.onRequestPermissionsResult(
-            requestCode,
-            permissions,
-            grantResults
+            requestCode, permissions, grantResults
         )
 
         if (requestCode == AUDIO_PERMISSION_REQUEST_CODE) {
@@ -743,24 +657,13 @@ class MainActivity : Activity() {
 
             if (request != null) {
 
-                val granted =
-                    grantResults.isNotEmpty() &&
-                    grantResults[0] ==
-                    PackageManager.PERMISSION_GRANTED
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
 
-                if (
-                    granted &&
-                    checkSelfPermission(
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
-
+                if (granted && hasAudioPermission()) {
                     request.grant(
-                        arrayOf(
-                            PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                        )
+                        arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
                     )
-
                 } else {
                     request.deny()
                 }
@@ -768,37 +671,34 @@ class MainActivity : Activity() {
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    override fun onPause() {
+        super.onPause()
+        if (::web.isInitialized) {
+            web.onPause()
+            web.pauseTimers()
+        }
+    }
 
-        if (isFullScreen) {
-
-            hideCustomView()
-
-        } else if (
-            ::web.isInitialized &&
-            web.canGoBack()
-        ) {
-
-            web.goBack()
-
-        } else {
-
-            super.onBackPressed()
+    override fun onResume() {
+        super.onResume()
+        if (::web.isInitialized) {
+            web.resumeTimers()
+            web.onResume()
         }
     }
 
     override fun onDestroy() {
-
-        fileChooserCallback?.onReceiveValue(null)
+        try {
+            fileChooserCallback?.onReceiveValue(null)
+        } catch (_: Exception) { }
         fileChooserCallback = null
 
-        pendingWebPermission?.deny()
+        try {
+            pendingWebPermission?.deny()
+        } catch (_: Exception) { }
         pendingWebPermission = null
 
-        if (isFullScreen) {
-            hideCustomView()
-        }
+        if (isFullScreen) hideCustomView()
 
         if (::web.isInitialized) {
             web.destroy()
