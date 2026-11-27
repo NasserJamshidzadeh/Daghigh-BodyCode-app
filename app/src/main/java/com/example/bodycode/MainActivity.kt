@@ -153,7 +153,7 @@ class MainActivity : Activity() {
                     // فقط تصاویر سرور اصلی برنامه
                     if (
                         uri.scheme != "http" ||
-                        uri.host != "188.40.198.227"
+                        uri.host != "188.40.198.230"
                     ) {
                         return null
                     }
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
                 // صفحات داخلی سرور در WebView باز شوند
                 if (
                     url.scheme == "http" &&
-                    url.host == "188.40.198.227" &&
+                    url.host == "188.40.198.230" &&
                     url.port == 5000
                 ) {
                     return false
@@ -291,7 +291,7 @@ class MainActivity : Activity() {
 
                     val trustedOrigin =
                         origin.scheme == "http" &&
-                        origin.host == "188.40.198.227" &&
+                        origin.host == "188.40.198.230" &&
                         origin.port == 5000
 
                     if (!trustedOrigin) {
